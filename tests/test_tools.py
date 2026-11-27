@@ -1,0 +1,56 @@
+import pytest
+
+from pcoach import chart, tools
+
+
+def test_pot_odds_is_bet_over_final_pot():
+    assert tools.pot_odds(60, 40)["needed_equity_pct"] == 28.6   # 40 / (60 + 40 + 40)
+
+
+def test_mdf_and_bet_size():
+    assert tools.mdf(100, 50)["mdf_pct"] == 66.7                 # 100 / 150
+    size = tools.bet_size(100, 50)
+    assert size["bet_pct_of_pot"] == 50.0
+    assert size["balanced_bluff_share_pct"] == 25.0              # 50 / 200
+
+
+def test_bad_inputs_raise():
+    with pytest.raises(ValueError):
+        tools.pot_odds(10, 0)
+
+
+def test_river_equity_is_exact_and_obvious():
+    # Hero has the nut flush on the river: nothing in this range can beat it.
+    result = tools.equity(["Ah", "Kh"], ["Qh", "7h", "2h", "9c", "4d"], "QQ, 77, JTs")
+    assert result["equity_pct"] == 100.0 and result["method"] == "exact"
+
+
+def test_flop_equity_enumerates_runouts():
+    # Top pair against a set is far behind but not dead. A river-only shortcut would say 0.
+    result = tools.equity(["Ah", "Qd"], ["Qs", "8c", "3h"], "88")
+    assert result["method"] == "exact"
+    assert 0 < result["equity_pct"] < 10
+
+
+def test_same_input_same_number():
+    a = tools.equity(["Jh", "Td"], ["Ts", "7h", "2c"], ["TT+, ATs, AKs", "77, 22, 98s"])
+    b = tools.equity(["Jh", "Td"], ["Ts", "7h", "2c"], ["TT+, ATs, AKs", "77, 22, 98s"])
+    assert a == b and a["opponents"] == 2
+
+
+def test_range_read_counts_and_blockers():
+    # Hero holds the Ah, so villain can have 3 combos of AA, not 6.
+    result = tools.range_read(["Ah", "Qd"], ["Qs", "8c", "3h"], "AA")
+    assert result["combos"] == 3 and result["beat_hero"] == 3
+
+
+def test_range_read_flags_hands_that_come_back():
+    result = tools.range_read(["Ah", "Qd"], ["Qs", "8c", "3h", "5d"], "88, 76s, KK", previous_range="88, 76s")
+    assert result["subset_of_previous"] is False
+    assert result["count_not_in_previous_range"] == 6           # six combos of KK were added
+
+
+def test_chart_lookup():
+    assert chart.preflop_chart(["Ah", "Qd"], "BTN", "open")["chart_action"] == "raise"
+    assert chart.preflop_chart(["7c", "2d"], "UTG", "open")["chart_action"] == "fold"
+    assert chart.preflop_chart(["As", "Ks"], "BB", "facing_raise")["chart_action"] == "raise"

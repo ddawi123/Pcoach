@@ -1,0 +1,13 @@
+# Secrets: never commit these
+.env
+.streamlit/secrets.toml
+
+# Local data
+data/
+traces/
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+.DS_Store
