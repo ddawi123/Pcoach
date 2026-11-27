@@ -14,6 +14,7 @@ import streamlit as st
 
 from pcoach import config, pipeline
 from pcoach import llm as llm_module
+from pcoach.cards import hand_class
 from pcoach.memory import LEAK_TAGS, PATTERN_THRESHOLD, Memory
 
 st.set_page_config(page_title="PCoach", page_icon="♠", layout="wide")
@@ -24,6 +25,14 @@ state.setdefault("hand_text", "")
 state.setdefault("read", None)       # result of pipeline.read_hand
 state.setdefault("result", None)     # result of pipeline.review
 state.setdefault("error", None)
+
+
+def hand_label(saved: dict) -> str:
+    """A short line for the sidebar: '#1. Hero: AQo vs Villain 1 BB'."""
+    hand = saved["hand"]
+    villains = ", ".join(f"Villain {p['id'].replace('villain', '')} {str(p.get('position') or '').upper()}"
+                         for p in hand.get("players", []) if p.get("id") != "hero")
+    return f"#{saved['hand_id']}. Hero: {hand_class(hand['hero_cards'])} vs {villains}"
 
 
 def get_model():
@@ -90,8 +99,7 @@ with st.sidebar:
     if recent:
         st.subheader("Recent hands")
         for h in recent:
-            st.caption(f"#{h['hand_id']} · {h['date']} · {h['summary']}"
-                       + (f" · leaks: {', '.join(h['leaks'])}" if h["leaks"] else ""))
+            st.caption(hand_label(memory.hand(h["hand_id"])))
     st.divider()
     st.caption(f"Model: {config.gemini_model()} · math: {config.math_mode()} · memory: {config.memory_mode()}")
     if st.checkbox("I want to erase all saved hands"):
