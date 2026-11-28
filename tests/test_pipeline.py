@@ -255,3 +255,35 @@ def test_model_math_mode_records_the_models_numeric_errors(monkeypatch):
     errors = by_street(result)["river"]["numeric_errors"]
     assert {"field": "needed_equity_pct", "model": 33.0, "tool": 30.1} in errors
     assert any(e["field"] == "equity_pct" for e in errors)
+
+
+# ---- experiment 1: the player's read must be used ----------------------------------
+def test_read_is_repeated_on_every_street_and_a_missing_exploit_note_is_caught():
+    hand = heads_up()
+    hand["reads"] = "he never bluffs rivers"
+
+    def change(script):
+        for street in ("preflop", "flop", "turn", "river"):
+            good = script[street][-1]
+
+            def with_note(contents, good=good):
+                reply = json.loads(good(contents)["text"])
+                reply["exploit_note"] = "The read does not change this street."
+                return says(reply)
+            # river: first answer leaves the note out, the rewrite adds it
+            script[street] = script[street][:-1] + ([good, with_note] if street == "river" else [with_note])
+
+    result, model = run(hand, HEADS_UP_RANGES, change)
+    river_checks = [e for e in events(result, "check") if e["street"] == "river"]
+    assert [e["passed"] for e in river_checks] == [False, True]
+    assert "exploit_note must not be empty" in river_checks[0]["failures"][0]
+    assert by_street(result)["river"]["exploit_note"] and not by_street(result)["river"]["fallback"]
+    requests = [c["parts"][0]["text"] for c in model.seen[-1]["contents"]
+                if c.get("role") == "user" and "text" in c["parts"][0] and c["parts"][0]["text"].startswith("REVIEW THE")]
+    assert len(requests) == 4 and all("he never bluffs rivers" in r for r in requests)
+
+
+def test_no_read_means_no_exploit_note_is_required():
+    result, _ = run(heads_up(), HEADS_UP_RANGES)
+    assert all(e["passed"] for e in events(result, "check"))
+    assert by_street(result)["river"]["exploit_note"] is None

@@ -1,6 +1,7 @@
 """Verification: plain code that checks the coach's work before the player sees it.
 
-Four kinds of check run on every street review:
+Four kinds of check run on every street review (plus, since experiment 1, one that
+requires an exploit note whenever the player gave a read):
   1. required tools  - the right calculators were called, with inputs that match the hand
   2. range narrowing - each opponent's range is a subset of their range on the street before
   3. number check    - every percentage in the text came from a tool result
@@ -89,7 +90,7 @@ def number_check(texts: list, allowed: set) -> list:
     return failures
 
 
-def check_street(decision: dict, review: dict, box) -> list:
+def check_street(decision: dict, review: dict, box, read: str | None = None) -> list:
     """Return a list of failure messages. An empty list means the review is accepted."""
     failures = []
     street = decision["street"]
@@ -111,6 +112,10 @@ def check_street(decision: dict, review: dict, box) -> list:
     if tag not in (None, "") and tag not in LEAK_TAGS:
         failures.append(f"leak_tag '{tag}' is not in the allowed list.")
     numbers = review.get("numbers") or {}
+    # Experiment 1: a read from the player must be answered on every street.
+    if read and not str(review.get("exploit_note") or "").strip():
+        failures.append("The player gave a read, so exploit_note must not be empty: say how the read changes "
+                        "this street, or that it does not apply here.")
 
     # ---- 1. required tools, with inputs that match the hand --------------
     equity_down = box.unavailable("equity", street)
