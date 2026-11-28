@@ -1,7 +1,9 @@
 """Verification: plain code that checks the coach's work before the player sees it.
 
-Four kinds of check run on every street review (plus, since experiment 1, one that
-requires an exploit note whenever the player gave a read):
+Four kinds of check run on every street review. Experiment 1 added one that requires an
+exploit note whenever the player gave a read. Experiment 2 added checks for bet-or-check
+decisions: board_texture was called, nut_advantage matches it, the rating agrees with the
+baseline, and a recommended bet size was checked with bet_size.
   1. required tools  - the right calculators were called, with inputs that match the hand
   2. range narrowing - each opponent's range is a subset of their range on the street before
   3. number check    - every percentage in the text came from a tool result
@@ -39,6 +41,20 @@ def uses_price(decision: dict) -> bool:
     if decision["situation"] != "facing_bet":
         return False
     return decision["street"] != "preflop" or preflop_situation(decision) is None
+
+
+def bet_or_check(decision: dict) -> bool:
+    """True for a decision after the flop where nobody has bet and hero bets or checks (experiment 2)."""
+    return decision["street"] != "preflop" and decision["situation"] in ("betting", "checking")
+
+
+def size_call(box, street, pot, size):
+    """The successful bet_size call on this street for this pot and bet size, if there is one."""
+    for call in reversed(box.calls_for(street)):
+        if (call["name"] == "bet_size" and "error" not in call["result"]
+                and _same(call["args"].get("pot"), pot, 0.01) and _same(call["args"].get("bet"), size, 0.01)):
+            return call
+    return None
 
 
 def expected_from_numbers(decision: dict, equity_pct: float) -> dict:
@@ -155,12 +171,41 @@ def check_street(decision: dict, review: dict, box, read: str | None = None) -> 
         elif not _same(numbers.get("equity_pct"), main_equity):
             failures.append("numbers.equity_pct must be the equity result for the registered range(s).")
     if decision["situation"] == "betting" and street != "preflop":
-        call = last("bet_size")
-        if not call:
+        if not last("bet_size"):
             failures.append("Call bet_size before answering.")
-        elif not (_same(call["args"].get("pot"), decision["pot_now"], 0.01)
-                  and _same(call["args"].get("bet"), decision["amount"], 0.01)):
-            failures.append(f"bet_size inputs must be pot={decision['pot_now']:g} and bet={decision['amount']:g}.")
+        elif not size_call(box, street, decision["pot_now"], decision["amount"]):
+            failures.append(f"Call bet_size for hero's bet: pot={decision['pot_now']:g} and bet={decision['amount']:g}.")
+
+    # ---- experiment 2: bet-or-check decisions ----------------------------
+    reco = review.get("recommendation") or {}
+    if bet_or_check(decision) and not review.get("fallback"):
+        texture = last("board_texture")
+        if box.unavailable("board_texture", street):
+            pass
+        elif not texture:
+            failures.append("Call board_texture for this street before answering.")
+        elif review.get("nut_advantage") != texture["result"]["nut_advantage"]:
+            failures.append(f"nut_advantage must be '{texture['result']['nut_advantage']}', as board_texture returned.")
+        if review.get("baseline_action") not in ("bet", "check", "unknown"):
+            failures.append("Nobody has bet, so baseline_action must be 'bet' or 'check'.")
+        elif review.get("baseline_action") != "unknown":
+            agrees = review.get("baseline_action") == decision["action"]
+            if agrees and review.get("hero_action_rating") == "mistake":
+                failures.append("Hero did what the baseline says, so hero_action_rating cannot be 'mistake'.")
+            if not agrees and review.get("hero_action_rating") == "good":
+                failures.append("Hero did not do what the baseline says, so hero_action_rating must be "
+                                "'close' or 'mistake'.")
+        if not str(reco.get("frequency_estimate") or "").strip():
+            failures.append("recommendation.frequency_estimate is required: words plus a rough range, your estimate.")
+        if review.get("baseline_action") == "bet":
+            size = reco.get("size")
+            if not isinstance(size, (int, float)) or size <= 0:
+                failures.append("baseline_action is 'bet', so recommendation.size must be a bet in chips.")
+            elif not size_call(box, street, decision["pot_now"], size):
+                failures.append(f"Call bet_size with pot={decision['pot_now']:g} and bet={size:g} to check the "
+                                "size you recommend.")
+            if not str(reco.get("size_reason") or "").strip():
+                failures.append("recommendation.size_reason is required when the baseline is bet.")
 
     # ---- 2. ranges only narrow ------------------------------------------
     for player in decision["opponents_in"]:
@@ -172,7 +217,8 @@ def check_street(decision: dict, review: dict, box, read: str | None = None) -> 
 
     # ---- 3. number check -------------------------------------------------
     alt = review.get("alternative_read") or {}
-    texts = [review.get("explanation"), review.get("exploit_note"), alt.get("why")]
+    # recommendation.frequency_estimate is left out on purpose: it is shown to the player as an estimate.
+    texts = [review.get("explanation"), review.get("exploit_note"), alt.get("why"), reco.get("size_reason")]
     failures += number_check(texts, box.allowed_percentages())
 
     # ---- 4. verdict follows from the numbers -----------------------------

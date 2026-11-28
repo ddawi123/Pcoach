@@ -104,6 +104,8 @@ def honest_script(replay, ranges, summary=None):
             first.append(("range_read", {"player": player, "street": street, "range": ranges[(player, street)]}))
         if checks.uses_price(d):
             first.append(("pot_odds", {"pot": d["pot_before_bet"], "bet": d["to_call"]}))
+        if checks.bet_or_check(d):
+            first.append(("board_texture", {"street": street}))
         if d["situation"] == "betting" and street != "preflop":
             first.append(("bet_size", {"pot": d["pot_now"], "bet": d["amount"]}))
         steps = [calls(*first)]
@@ -139,6 +141,11 @@ def _answer(d):
             review["baseline_action"] = "fold" if want["zone"] == "fold" else "call"
             review["hero_action_rating"] = sorted(want["rating"])[-1]
             review["explanation"] = f"You needed {need}% equity and had {equity}% against this range."
+        if checks.bet_or_check(d):
+            review["nut_advantage"] = results["board_texture"]["nut_advantage"]
+            review["recommendation"] = {"frequency_estimate": "mostly this action, roughly 70 to 80% of the time",
+                                        "size": d["amount"] or None,
+                                        "size_reason": "A small bet fits this board." if d["amount"] else None}
         return says(review)
     return step
 

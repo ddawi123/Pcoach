@@ -152,3 +152,67 @@ def range_read(hero, board, villain_range: str, previous_range: str | None = Non
         result["hands_not_in_previous_range"] = added[:12]
         result["count_not_in_previous_range"] = len(added)
     return result
+
+
+# ----------------------------------------------------------------------------
+# Experiment 2: facts for bet-or-check decisions
+# ----------------------------------------------------------------------------
+RANK_ORDER = "23456789TJQKA"
+HIGH_RANKS = "AKQ"
+ADVANTAGE_GAP = 2.0   # a side has the advantage when its share is at least this many points higher
+
+
+def _is_very_strong(combo, board_cards) -> bool:
+    """Two pair or better, made with the player's own cards."""
+    hole = [str(c)[0] for c in combo]
+    board = [str(c)[0] for c in board_cards]
+    kind = eval7.handtype(eval7.evaluate(list(combo) + board_cards))
+    if kind in ("High Card", "Pair"):
+        return False
+    if kind == "Two Pair":   # on a paired board, two pair is only one real pair
+        return len(set(board)) == len(board)
+    if kind == "Trips":      # three of a kind must use a hole card
+        return any((hole + board).count(r) >= 3 for r in hole)
+    return True
+
+
+def very_strong_share(range_text: str, board, dead=()) -> float:
+    """Percent of the range that holds two pair or better on this board."""
+    board_cards = to_cards(board)
+    combos = live_combos(range_text, board_cards + to_cards(dead))
+    if not combos:
+        raise ValueError("No hands in that range are possible with the visible cards.")
+    return pct(sum(_is_very_strong(c, board_cards) for c in combos) / len(combos))
+
+
+def board_texture(board, hero_range: str | None, villain_ranges: dict, hero_cards=()) -> dict:
+    """Facts for a bet-or-check decision: what the board looks like and who holds more very strong hands.
+
+    hero_range is the chart range for what hero did preflop (hero's real cards are not used for it).
+    villain_ranges: {player: the range registered for this street}.
+    'nut_advantage' goes to the side whose share of very strong hands is at least 2 points higher.
+    """
+    cards = to_cards(board)
+    ranks, suits = [str(c)[0] for c in cards], [str(c)[1] for c in cards]
+    most_suited = max(suits.count(s) for s in set(suits))
+    spots = sorted({RANK_ORDER.index(r) for r in ranks})
+    result = {"board": list(board),
+              "highest_card": max(ranks, key=RANK_ORDER.index),
+              "high_cards": sum(r in HIGH_RANKS for r in ranks),
+              "paired": len(set(ranks)) < len(ranks),
+              "suits": {1: "all different", 2: "two of one suit"}.get(most_suited, f"{most_suited} of one suit"),
+              "connected": any(b - a <= 2 for a, b in zip(spots, spots[1:])),
+              "very_strong_means": "two pair or better"}
+    shares = {}
+    for player, text in villain_ranges.items():
+        shares[player] = very_strong_share(text, board, hero_cards)
+        result[f"{player}_range_very_strong_pct"] = shares[player]
+    if hero_range and shares:
+        mine = very_strong_share(hero_range, board)
+        result["hero_range"] = hero_range
+        result["hero_range_very_strong_pct"] = mine
+        gap = mine - max(shares.values())
+        result["nut_advantage"] = "hero" if gap >= ADVANTAGE_GAP else "opponent" if gap <= -ADVANTAGE_GAP else "neither"
+    else:
+        result["nut_advantage"] = "unknown"
+    return result

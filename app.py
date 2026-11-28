@@ -211,6 +211,12 @@ if result:
             alt = s.get("alternative_read")
             if alt:
                 st.markdown(f"**Another way to read it:** {alt.get('range', '')}  \n{alt.get('why', '')}")
+            reco = s.get("recommendation")
+            if reco:
+                st.markdown(f"**How often (estimate, not calculated):** {reco.get('frequency_estimate')}")
+                if reco.get("size"):
+                    st.markdown(f"**Recommended size:** {reco['size']:g} ({reco.get('size_pct_of_pot')}% of the pot, "
+                                f"checked by the bet size tool). {reco.get('size_reason')}")
             if s.get("exploit_note"):
                 st.markdown(f"**Exploit note (from your read):** {s['exploit_note']}")
             if s.get("leak_tag"):

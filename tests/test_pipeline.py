@@ -287,3 +287,60 @@ def test_no_read_means_no_exploit_note_is_required():
     result, _ = run(heads_up(), HEADS_UP_RANGES)
     assert all(e["passed"] for e in events(result, "check"))
     assert by_street(result)["river"]["exploit_note"] is None
+
+
+# ---- experiment 2: bet-or-check decisions -------------------------------------
+def _swap_answer(script, street, edit):
+    """Put a faulty first answer in front of the honest one for this street."""
+    honest = script[street][-1]
+
+    def faulty(contents):
+        reply = honest(contents)
+        review = json.loads(reply["text"])
+        edit(review)
+        return says(review)
+    script[street] = script[street][:-1] + [faulty, honest]
+
+
+def test_bet_or_check_review_carries_texture_facts_and_a_labeled_estimate():
+    result, _ = run(heads_up(), HEADS_UP_RANGES)
+    assert all(e["passed"] for e in events(result, "check"))
+    flop, turn, river = (by_street(result)[s] for s in ("flop", "turn", "river"))
+    assert flop["nut_advantage"] in ("hero", "opponent", "neither")
+    assert "70 to 80%" in flop["recommendation"]["frequency_estimate"]      # an estimate is not number-checked
+    assert flop["recommendation"]["size"] == 8 and flop["recommendation"]["size_pct_of_pot"] == 61.5
+    assert turn["recommendation"]["size"] is None                            # baseline check: no size
+    assert river["recommendation"] is None and river["numbers"]["mdf_pct"] == 56.9   # 29 / (29 + 22), by code
+
+
+def test_skipping_board_texture_is_caught():
+    def change(script):
+        first = script["turn"][0]
+        no_texture = [(c["name"], c["args"]) for c in first["calls"] if c["name"] != "board_texture"]
+        script["turn"] = [calls(*no_texture), script["turn"][-1], calls(("board_texture", {"street": "turn"})),
+                          script["turn"][-1]]
+
+    result, _ = run(heads_up(), HEADS_UP_RANGES, change)
+    first = [e for e in events(result, "check") if e["street"] == "turn"][0]
+    assert not first["passed"] and any("board_texture" in f for f in first["failures"])
+    assert not by_street(result)["turn"]["fallback"]
+
+
+def test_recommended_size_must_be_checked_by_bet_size():
+    def change(script):
+        _swap_answer(script, "flop", lambda review: review["recommendation"].update(size=5))
+
+    result, _ = run(heads_up(), HEADS_UP_RANGES, change)
+    first = [e for e in events(result, "check") if e["street"] == "flop"][0]
+    assert not first["passed"] and any("bet=5" in f for f in first["failures"])
+
+
+def test_rating_must_agree_with_the_bet_or_check_baseline():
+    def change(script):
+        _swap_answer(script, "turn", lambda review: review.update(
+            baseline_action="bet", recommendation={"frequency_estimate": "mostly bet", "size": None}))
+
+    result, _ = run(heads_up(), HEADS_UP_RANGES, change)
+    first = [e for e in events(result, "check") if e["street"] == "turn"][0]
+    assert any("must be 'close' or 'mistake'" in f for f in first["failures"])
+    assert any("recommendation.size" in f for f in first["failures"])

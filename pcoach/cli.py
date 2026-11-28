@@ -39,6 +39,12 @@ def print_review(result: dict):
         print("  " + str(s.get("explanation")))
         if s.get("alternative_read"):
             print("  other read:", s["alternative_read"])
+        reco = s.get("recommendation")
+        if reco:
+            print("  how often (estimate, not calculated):", reco.get("frequency_estimate"))
+            if reco.get("size"):
+                print(f"  recommended size: {reco['size']:g} ({reco.get('size_pct_of_pot')}% of the pot, checked "
+                      f"by bet_size). {reco.get('size_reason')}")
         if s.get("exploit_note"):
             print("  exploit note:", s["exploit_note"])
         if s.get("leak_tag"):

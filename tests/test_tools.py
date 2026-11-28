@@ -54,3 +54,20 @@ def test_chart_lookup():
     assert chart.preflop_chart(["Ah", "Qd"], "BTN", "open")["chart_action"] == "raise"
     assert chart.preflop_chart(["7c", "2d"], "UTG", "open")["chart_action"] == "fold"
     assert chart.preflop_chart(["As", "Ks"], "BB", "facing_raise")["chart_action"] == "raise"
+
+
+# ---- experiment 2 ------------------------------------------------------------
+def test_board_texture_ace_king_board_gives_the_raiser_the_strongest_hands():
+    from pcoach import chart
+    big_blind = chart.villain_start_range("BB", "call")["range"]
+    facts = tools.board_texture(["Ac", "Kd", "4h"], chart.OPEN["BTN"], {"villain1": big_blind}, ["Js", "Ts"])
+    assert facts["high_cards"] == 2 and facts["paired"] is False and facts["suits"] == "all different"
+    assert facts["hero_range_very_strong_pct"] > facts["villain1_range_very_strong_pct"]
+    assert facts["nut_advantage"] == "hero"
+
+
+def test_board_texture_low_board_gives_the_caller_the_strongest_hands():
+    from pcoach import chart
+    big_blind = chart.villain_start_range("BB", "call")["range"]
+    facts = tools.board_texture(["7c", "5d", "2h"], chart.OPEN["BTN"], {"villain1": big_blind})
+    assert facts["high_cards"] == 0 and facts["nut_advantage"] == "opponent"

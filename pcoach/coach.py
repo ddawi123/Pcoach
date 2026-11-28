@@ -60,6 +60,13 @@ TOOL_DECLARATIONS = [
          "villain1_range": {"type": "STRING"},
          "villain2_range": {"type": "STRING", "description": "Only when villain2 is still in the hand."}},
          "required": ["street", "villain1_range"]}},
+    # Experiment 2
+    {"name": "board_texture",
+     "description": "Facts for a bet-or-check decision after the flop: what the board looks like, who raised "
+                    "preflop, whether hero acts last, how many players are in, and which side's range holds more "
+                    "very strong hands (two pair or better) on this board. Call range_read for every opponent "
+                    "on this street first.",
+     "parameters": {"type": "OBJECT", "properties": {"street": STREET_PARAM}, "required": ["street"]}},
 ]
 
 
@@ -80,6 +87,14 @@ class ToolBox:
         self.context = None                           # the street currently being reviewed
         self.calls = []
         self.ranges = {}                              # (player, street) -> range_read result (main read)
+        # Experiment 2: what happened preflop, for board_texture.
+        preflop = (hand.get("streets") or [{}])[0].get("actions") or []
+        raisers = [a["player"] for a in preflop if a.get("action") in ("bet", "raise")]
+        self.preflop_raiser = raisers[-1] if raisers else None
+        hero_acts = [a.get("action") for a in preflop if a.get("player") == "hero"]
+        last = hero_acts[-1] if hero_acts else None
+        self.hero_preflop = ("call" if last == "call" else None if last != "raise"
+                             else "open" if raisers.index("hero") == 0 else "3bet")
 
     # ---- bookkeeping -----------------------------------------------------
     def calls_for(self, street):
@@ -93,6 +108,22 @@ class ToolBox:
             if (player, earlier) in self.ranges:
                 return self.ranges[(player, earlier)]["range"]
         return None
+
+    def hero_in_position(self, street) -> bool:
+        """True when hero is the last player to act on this street."""
+        actions = next((s.get("actions") or [] for s in self.hand["streets"] if s["name"] == street), [])
+        order = []
+        for a in actions:
+            if a["player"] not in order:
+                order.append(a["player"])
+        return bool(order) and order[-1] == "hero"
+
+    def hero_chart_range(self):
+        """The chart range for what hero did preflop, or None when the chart has none."""
+        try:
+            return chart.villain_start_range(self.positions["hero"], self.hero_preflop)["range"]
+        except (ValueError, KeyError):
+            return None
 
     def unavailable(self, name, street):
         return any(c["name"] == name and c["result"].get("unavailable") for c in self.calls_for(street))
@@ -172,6 +203,17 @@ class ToolBox:
                 if a.get(f"{player}_range") and text:
                     ranges.append(text)
             return tools.equity(self.hero, self.boards[street], ranges)
+        if name == "board_texture":
+            street = a.get("street")
+            if street not in self.boards or street == "preflop":
+                raise ValueError("board_texture needs a street with a board: flop, turn or river.")
+            ranges = {p: info["range"] for (p, st), info in self.ranges.items() if st == street}
+            if not ranges:
+                raise ValueError(f"Call range_read for every opponent on the {street} first.")
+            result = tools.board_texture(self.boards[street], self.hero_chart_range(), ranges, self.hero)
+            result.update({"street": street, "preflop_raiser": self.preflop_raiser,
+                           "hero_in_position": self.hero_in_position(street), "players_in_hand": len(ranges) + 1})
+            return result
         if name == "pot_odds":
             return tools.pot_odds(float(a["pot"]), float(a["bet"]))
         if name == "mdf":
@@ -193,8 +235,8 @@ def system_prompt(math_mode: str) -> str:
   * Preflop, first raise or facing one raise: preflop_chart for hero. The chart decides the baseline.
   * Facing a bet (any street, or a preflop 3-bet): range_read for every opponent still in, then pot_odds
     and equity. Heads-up you may add mdf. Compare equity with the equity needed.
-  * Hero bets or raises after the flop: range_read for every opponent still in, then bet_size.
-  * Hero checks: range_read for every opponent still in.
+  * Nobody has bet and hero bets or checks after the flop: range_read for every opponent still in, then
+    board_texture for this street. If hero bet, also bet_size for hero's bet. See BET OR CHECK.
 - To start an opponent's preflop range, call preflop_chart for that opponent.
 - Call equity with exactly the range(s) you registered with range_read for that street."""
     else:
@@ -218,6 +260,23 @@ RANGES
   alternative read (for example a trap) and say which read your verdict depends on.
 
 {math_rules}
+
+BET OR CHECK (after the flop, when nobody has bet and hero bets or checks)
+- baseline_action must be "bet" or "check". Decide it from the board_texture facts, not from hero's cards alone.
+- Bet (a continuation bet) is the baseline when hero raised preflop, the pot is heads-up, and the board
+  suits the raiser: nut_advantage is "hero", or the board is high (an ace, king or queen on it) and not
+  very connected. This holds even when hero's own hand missed, because the opponent missed often too and
+  cannot hold the strongest hands. Use a small size there, about a third of the pot.
+- Check is more often the baseline when three players are in, hero is out of position, hero did not
+  raise preflop, or nut_advantage is "opponent". A low board is not automatically a check: go by the facts.
+- With a hand that beats most of the opponent's range, bet for value, bigger when the board has many draws.
+- Copy nut_advantage from the tool into "nut_advantage" in your reply.
+- "recommendation" is required for these decisions:
+  * frequency_estimate: how often to bet in this spot, as words plus a rough range, for example
+    "mostly bet, roughly 70 to 80% of the time". This is YOUR ESTIMATE, not a calculation. PCoach shows it
+    to the player labeled as an estimate. Do not put estimated percentages anywhere else.
+  * size and size_reason: only when baseline_action is "bet". size is the bet in chips. Call bet_size
+    with pot = the current pot and bet = that size, so the size is checked. Otherwise size is null.
 
 EXPLOIT NOTE
 - Only if the player supplied a read about an opponent. Keep the baseline verdict as it is, and put the
@@ -243,8 +302,12 @@ When you have the tool results you need, reply with ONLY this JSON (no other tex
   "alternative_read": null,
   "explanation": "2 to 4 plain sentences a casual player can follow. Name the range idea, the numbers, and the verdict.",
   "exploit_note": "null when the player gave no read. When there is a read: one or two sentences, required.",
-  "leak_tag": null
+  "leak_tag": null,
+  "nut_advantage": null,
+  "recommendation": null
 }}
+"nut_advantage" and "recommendation" are used only for BET OR CHECK decisions; "recommendation" is then
+{{"frequency_estimate": "...", "size": 4, "size_reason": "one sentence"}}.
 "alternative_read", when used: {{"player": "villain1", "range": "...", "why": "one or two sentences"}}.
 If a tool is unavailable, do not guess its number: use null, set baseline_action and hero_action_rating to
 "unknown", and say what could not be computed."""
@@ -276,6 +339,8 @@ def street_request(decision: dict, read: str | None = None) -> str:
         facts.append(f"Nobody had bet. Pot before hero's bet: {d['pot_now']:g}.")
     else:
         facts.append(f"Nobody had bet. Pot: {d['pot_now']:g}.")
+    if checks.bet_or_check(d):
+        facts.append("This is a BET OR CHECK decision: call board_texture, and fill nut_advantage and recommendation.")
     if d["street"] == "preflop":
         situation = checks.preflop_situation(d)
         facts.append(f"Preflop situation for the chart: {situation}." if situation
@@ -336,6 +401,28 @@ def _fallback(decision: dict, box: ToolBox, failures: list) -> dict:
     return {"street": street, "baseline_action": baseline, "hero_action_rating": rating, "numbers": numbers,
             "alternative_read": None, "explanation": " ".join(parts), "exploit_note": None, "leak_tag": None,
             "fallback": True, "failed_checks": failures}
+
+
+def _fill_recommendation_facts(decision, review, box):
+    """Experiment 2: add the numbers code can compute itself, so the player sees them next to the estimate."""
+    street = decision["street"]
+    box.context = street
+    numbers = review.setdefault("numbers", {})
+    # How often a range must continue against this bet (heads-up, after the flop).
+    if (checks.uses_price(decision) and street != "preflop" and len(decision["opponents_in"]) == 1
+            and numbers.get("mdf_pct") is None):
+        numbers["mdf_pct"] = box.dispatch("mdf", {"pot": decision["pot_before_bet"],
+                                                  "bet": decision["to_call"]}).get("mdf_pct")
+    reco = review.get("recommendation")
+    if not checks.bet_or_check(decision) or not isinstance(reco, dict):
+        review["recommendation"] = None
+        return
+    sized = checks.size_call(box, street, decision["pot_now"], reco.get("size"))
+    if review.get("baseline_action") == "bet" and sized:
+        reco["size_pct_of_pot"] = sized["result"]["bet_pct_of_pot"]
+        reco["balanced_bluff_share_pct"] = sized["result"]["balanced_bluff_share_pct"]
+    else:
+        reco["size"] = None
 
 
 def _audit_model_math(decision, review, box, trace):
@@ -434,6 +521,7 @@ def review_hand(hand: dict, replay: dict, model, trace, memory_context: str = ""
             review["leak_tag"] = code_tag
         else:
             review["leak_tag"] = model_tag if model_tag in LEAK_TAGS else None
+        _fill_recommendation_facts(decision, review, box)
         review.setdefault("fallback", False)
         reviews.append(review)
 
