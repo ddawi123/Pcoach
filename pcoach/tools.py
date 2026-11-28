@@ -201,7 +201,8 @@ def board_texture(board, hero_range: str | None, villain_ranges: dict, hero_card
               "high_cards": sum(r in HIGH_RANKS for r in ranks),
               "paired": len(set(ranks)) < len(ranks),
               "suits": {1: "all different", 2: "two of one suit"}.get(most_suited, f"{most_suited} of one suit"),
-              "connected": any(b - a <= 2 for a, b in zip(spots, spots[1:])),
+              # three board cards close together in rank (for example 9-8-7 or J-T-8): many straight draws
+              "connected": any(c - a <= 4 for a, c in zip(spots, spots[2:])),
               "very_strong_means": "two pair or better"}
     shares = {}
     for player, text in villain_ranges.items():
