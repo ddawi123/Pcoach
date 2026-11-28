@@ -56,15 +56,51 @@ def print_review(result: dict):
     print("Trace saved to", result["trace_path"])
 
 
+class _SavedTrace:
+    """Just enough of a Trace to print totals for a run loaded from disk."""
+
+    def __init__(self, data):
+        self.data = data
+
+    def totals(self):
+        return self.data.get("totals", {})
+
+
+def show_saved(path: str) -> int:
+    """Print a finished run again from its trace file. Nothing is recomputed and no model is called."""
+    data = json.loads(Path(path).read_text())
+    events = data.get("events", [])
+    print(f"SAVED RUN {data.get('run_id')} from {data.get('started_at')} (printed from its trace file; no model call)")
+    for e in events:
+        if e["type"] == "ignored_instructions":
+            for sentence in e["items"]:
+                print("Ignored an instruction inside the hand text:", sentence)
+    status = next((e for e in events if e["type"] == "read_hand_result"), None)
+    final = next((e for e in events if e["type"] == "final_review"), None)
+    if not final:
+        if status:
+            print(f"\n{status['status'].upper()}:")
+            for message in status["messages"]:
+                print(" -", message)
+        return 0
+    stored = next(({k: v for k, v in e.items() if k not in ("n", "t", "type")}
+                   for e in events if e["type"] == "memory_write"), None)
+    print_review({"review": final["review"], "memory": stored, "trace": _SavedTrace(data), "trace_path": path})
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="PCoach: review a finished poker hand.")
     ap.add_argument("file", nargs="?", help="text file with the hand description")
     ap.add_argument("--yes", action="store_true", help="skip the 'is this replay right?' question")
     ap.add_argument("--no-save", action="store_true", help="do not save this hand to memory")
     ap.add_argument("--check-key", action="store_true", help="test the Gemini key and list usable models")
+    ap.add_argument("--show", metavar="TRACE", help="print a finished run again from its trace file (no model call)")
     ap.add_argument("--profile", action="store_true", help="print the saved leak profile and exit")
     args = ap.parse_args(argv)
 
+    if args.show:
+        return show_saved(args.show)
     if args.profile:
         memory = Memory()
         print(memory.context_for_coach("summary"))
