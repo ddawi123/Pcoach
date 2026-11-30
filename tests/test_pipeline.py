@@ -406,3 +406,13 @@ def test_optional_stack_question_does_not_block_the_review():
     result = pipeline.read_hand("some text", ScriptedLLM([says(hand)]))
     assert result["status"] == "ready" and result["replay"]
     assert [e for e in result["trace"].events if e["type"] == "optional_questions_dropped"]
+
+
+def test_river_request_carries_the_bettors_line_and_range_makeup():
+    result, model = run(heads_up(), HEADS_UP_RANGES, river_bluffs="JTs, T9s, 76s")
+    sent = " ".join(part.get("text", "") for call in model.seen for c in call["contents"] for part in c.get("parts", []))
+    assert "RIVER BET FACTS" in sent and "preflop caller" in sent
+    assert "took this line: preflop call, flop check then call, turn check, river bet 22" in sent
+    facts = by_street(result)["river"]["river_bet_facts"]
+    assert facts["player"] == "villain1" and facts["missed_draw_combos"] > 0
+    assert events(result, "river_bet_facts")

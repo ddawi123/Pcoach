@@ -38,6 +38,13 @@ def print_review(result: dict):
         numbers = {k: v for k, v in (s.get("numbers") or {}).items() if v is not None}
         if numbers:
             print("  numbers:", numbers)
+        facts = s.get("river_bet_facts")
+        if facts:
+            print(f"  {facts['player']} ({facts['role']}) line: {facts['line']}")
+            if "combos" in facts:
+                print(f"  their earlier range on this river: {facts['very_strong_combos']} very strong, "
+                      f"{facts['top_pair_combos']} top pair, {facts['weaker_pair_combos']} weaker pair, "
+                      f"{facts['missed_draw_combos']} missed draws, {facts['other_no_pair_combos']} other no pair")
         print("  " + str(s.get("explanation")))
         if s.get("no_bluffs_reason"):
             print("  why no bluffs:", s["no_bluffs_reason"])

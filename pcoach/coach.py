@@ -90,6 +90,7 @@ class ToolBox:
         self.context = None                           # the street currently being reviewed
         self.calls = []
         self.ranges = {}                              # (player, street) -> range_read result (main read)
+        self.river_makeup = None                      # experiment 3: the river bettor's line and range makeup
         # Experiment 2: what happened preflop, for board_texture.
         preflop = (hand.get("streets") or [{}])[0].get("actions") or []
         raisers = [a["player"] for a in preflop if a.get("action") in ("bet", "raise")]
@@ -268,11 +269,29 @@ RANGES
 - An opponent's range may only NARROW from street to street. Never add a hand that was not in their
   previous street's range. Think about which hands take this exact action, value hands and bluffs.
 - RIVER BET SPLIT. When hero faces a bet or raise on the river, call range_read for the bettor with
-  "bluffs": the hands in that range that are betting as a bluff. A river betting range is rarely all
-  value. Start from the bettor's turn range: hands that missed (no pair, busted draws) are the bluff
-  candidates, and medium hands that would rather check and show down usually do not bet. If you judge
-  there are no bluffs, pass bluffs "" and give the reason in "no_bluffs_reason". For reference, a
-  balanced bettor's bluff share equals the equity hero needs (the pot_odds result).
+  "bluffs": the hands in that range that are betting as a bluff. Decide it from two facts the request
+  gives you: the bettor's LINE (every action they took, street by street) and the MAKEUP of their turn
+  range on this river (counted by code: very strong, top pair, weaker pair, missed draw, other no pair).
+  Weigh the whole line, no single action decides it:
+  * Calling the flop or turn and then betting the river can be value OR a missed draw. If the makeup
+    shows missed draws, those are the first bluff candidates. If the board never offered a draw, there
+    are fewer natural bluffs.
+  * Checking back the turn makes very strong hands less likely (they usually bet to build the pot), so
+    a river bet after it leans toward thin value and bluffs. It does not prove a bluff: a slow-played
+    strong hand or a hand that improved on the river also takes this line.
+  * Weaker pairs usually check to reach showdown, so they are rarely in a river betting range, either
+    as value or as a bluff. A bigger bet means a more polarized range: strong hands and bluffs.
+  * The same line means different things for different players. The preflop raiser or 3-bettor starts
+    with the stronger range (big pairs, big aces): flop bet, turn check, river bet from them is often a
+    continuation bet that gave up on the turn and now bets thin value or a missed overcard hand. The
+    same line from a preflop caller who took the lead is more often a made hand protecting itself or a
+    draw. Position matters too: a player who checks back in position gave up a free chance to bet.
+  * A read the player gave about this opponent shifts these shares.
+  Pick the MOST LIKELY range for this exact line as the main range. If the line could reasonably mean
+  something else, give that as the alternative read. If you judge there are no bluffs, pass bluffs ""
+  and give the reason in "no_bluffs_reason". For reference, a balanced bettor's bluff share equals the
+  equity hero needs (the pot_odds result). In the explanation, tell the story of the bettor's line in
+  plain words a recreational player can follow, then give the numbers.
 - If the opponent's line is ambiguous (for example bet, then check, then a big bet), also give ONE
   alternative read (for example a trap) and say which read your verdict depends on.
 
@@ -343,6 +362,62 @@ def describe_hand(hand: dict, replay: dict) -> str:
         board = " ".join(summary["board"]) or "no board"
         lines.append(f"{street['name'].upper()} (board: {board}; pot at start {summary['pot_at_start']:g}): {actions}.")
     return "\n".join(lines)
+
+
+def player_line(hand: dict, player: str) -> str:
+    """Every action one player took, street by street: 'preflop call, flop call, turn check, river bet 25'."""
+    parts = []
+    for street in hand.get("streets", []):
+        acts = [a["action"] + (f" {a['amount']:g}" if a.get("amount") else "")
+                for a in street.get("actions") or [] if a.get("player") == player]
+        if acts:
+            parts.append(f"{street['name']} {' then '.join(acts)}")
+    return ", ".join(parts)
+
+
+def preflop_role(hand: dict, player: str) -> str:
+    """Who drove the betting preflop: 'preflop raiser', '3-bettor', '4-bettor', 'preflop caller' or 'checked'."""
+    preflop = (hand.get("streets") or [{}])[0].get("actions") or []
+    raisers = [a["player"] for a in preflop if a.get("action") in ("bet", "raise")]
+    if not raisers:
+        return "no raise preflop"
+    if raisers[-1] == player:
+        return {1: "preflop raiser (last to raise)", 2: "preflop 3-bettor (last to raise)"}.get(
+            len(raisers), f"preflop {len(raisers) + 1}-bettor (last to raise)")
+    if player in raisers:
+        return "raised preflop, then called a re-raise"
+    return "preflop caller"
+
+
+def river_bet_facts(decision: dict, box, trace=None) -> str | None:
+    """Experiment 3 (context): the river bettor's whole line and what their turn range became, counted by code."""
+    bettor = checks.river_bettor(box.hand, decision)
+    if not bettor:
+        return None
+    role, hero_role = preflop_role(box.hand, bettor), preflop_role(box.hand, "hero")
+    lines = [f"RIVER BET FACTS (counted by code). {bettor} ({box.positions[bettor]}, {role}) took this line: "
+             f"{player_line(box.hand, bettor)}. Hero ({box.positions['hero']}, {hero_role}) took this line: "
+             f"{player_line(box.hand, 'hero')}."]
+    before = box.previous_range(bettor, "river")
+    makeup = None
+    if before:
+        try:
+            makeup = tools.river_makeup(before, box.boards["river"], box.hero)
+        except ValueError:
+            makeup = None
+    if makeup:
+        names = {"very_strong": "very strong (two pair or better)", "top_pair": "top pair or overpair",
+                 "weaker_pair": "weaker pair", "missed_draw": "missed draw (no pair, had a draw on the turn)",
+                 "other_no_pair": "other no pair"}
+        bits = [f"{makeup[k + '_combos']} {label}" + (f" [{', '.join(makeup[k + '_hands'])}]" if makeup[k + "_hands"] else "")
+                for k, label in names.items()]
+        lines.append(f"Makeup of {bettor}'s earlier range ({makeup['combos']} combos) on this river: " + "; ".join(bits) + ".")
+        box.river_makeup = {"player": bettor, "role": role, "line": player_line(box.hand, bettor), **makeup}
+    else:
+        box.river_makeup = {"player": bettor, "role": role, "line": player_line(box.hand, bettor)}
+    if trace is not None:
+        trace.add("river_bet_facts", **box.river_makeup)
+    return " ".join(lines)
 
 
 def street_request(decision: dict, read: str | None = None) -> str:
@@ -499,7 +574,11 @@ def review_hand(hand: dict, replay: dict, model, trace, memory_context: str = ""
     for decision in key_decisions(replay):
         street = decision["street"]
         box.context = street
-        contents.append(llm_module.user_text(street_request(decision, hand.get("reads"))))
+        request = street_request(decision, hand.get("reads"))
+        river_facts = river_bet_facts(decision, box, trace)
+        if river_facts:
+            request += "\n" + river_facts
+        contents.append(llm_module.user_text(request))
         review, failures = None, ["no reply"]
         for attempt in (1, 2):
             text = _ask(model, system, contents, declarations, box, trace, f"review {street} (attempt {attempt})")
@@ -529,6 +608,8 @@ def review_hand(hand: dict, replay: dict, model, trace, memory_context: str = ""
         # Fill in what code knows for certain.
         review["decision"] = decision
         review["ranges"] = {p: box.registered(p, street) for p in decision["opponents_in"] if box.registered(p, street)}
+        if street == "river" and getattr(box, "river_makeup", None):
+            review["river_bet_facts"] = box.river_makeup
         chart_call = next((c for c in reversed(box.calls_for(street)) if c["name"] == "preflop_chart"
                            and c["args"].get("player") == "hero" and "error" not in c["result"]), None)
         chart_action = chart_call["result"]["chart_action"] if chart_call and checks.preflop_situation(decision) else None

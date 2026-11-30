@@ -210,6 +210,14 @@ if result:
                 new_ranges[(player, s["street"])] = st.text_input(
                     f"{player} range on the {s['street']}", value=info["range"], key=f"range-{player}-{s['street']}",
                     label_visibility="collapsed")
+            facts = s.get("river_bet_facts")
+            if facts:
+                text = f"**{facts['player']}'s line** ({facts['role']}): {facts['line']}"
+                if "combos" in facts:
+                    text += (f"  \nTheir earlier range on this river: {facts['very_strong_combos']} very strong, "
+                             f"{facts['top_pair_combos']} top pair, {facts['weaker_pair_combos']} weaker pair, "
+                             f"{facts['missed_draw_combos']} missed draws, {facts['other_no_pair_combos']} other no pair")
+                st.markdown(text)
             if s.get("no_bluffs_reason"):
                 st.markdown(f"**Why no bluffs:** {s['no_bluffs_reason']}")
             alt = s.get("alternative_read")

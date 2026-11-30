@@ -85,3 +85,18 @@ def test_bluffs_must_be_part_of_the_range():
     import pytest
     with pytest.raises(ValueError):
         tools.range_read(["Ah", "Qd"], ["Qs", "8c", "3h", "5d", "Kc"], "88, 33", bluffs="JTs")
+
+
+def test_river_makeup_sorts_a_range_by_what_it_holds():
+    # Board 8s 6c 4d Qh Qc. T9s had a gutshot on the turn and missed; AJs never had a draw.
+    m = tools.river_makeup("AQs, 66, 77, 98s, T9s, AJs", ["8s", "6c", "4d", "Qh", "Qc"], ["Ah", "Kd"])
+    assert m["very_strong_hands"] == ["AQs", "66"] and m["weaker_pair_hands"] == ["77", "98s"]
+    assert m["missed_draw_hands"] == ["T9s"] and m["missed_draw_combos"] == 4
+    assert m["other_no_pair_hands"] == ["AJs"]
+    total = sum(m[k] for k in m if k.endswith("_combos"))
+    assert total == m["combos"]
+
+
+def test_river_makeup_finds_a_missed_flush_draw():
+    m = tools.river_makeup("KhJh, 7c6c", ["Ah", "9h", "4c", "2s", "8d"])
+    assert m["missed_draw_combos"] == 1 and m["other_no_pair_combos"] == 1

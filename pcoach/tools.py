@@ -229,3 +229,69 @@ def board_texture(board, hero_range: str | None, villain_ranges: dict, hero_card
     else:
         result["nut_advantage"] = "unknown"
     return result
+
+
+# ----------------------------------------------------------------------------
+# Experiment 3: what a player's range became by the river
+# ----------------------------------------------------------------------------
+def _had_draw(combo, turn_cards) -> bool:
+    """On the turn: four cards to a flush or to a straight, using at least one of the player's own cards."""
+    hole, cards = list(combo), list(combo) + list(turn_cards)
+    for suit in "cdhs":
+        if sum(str(c)[1] == suit for c in cards) == 4 and any(str(c)[1] == suit for c in hole):
+            return True
+    spots = {RANK_ORDER.index(str(c)[0]) + 2 for c in cards}
+    if 14 in spots:
+        spots.add(1)                                   # the ace also plays low
+    hole_spots = {RANK_ORDER.index(str(c)[0]) + 2 for c in hole}
+    if 14 in hole_spots:
+        hole_spots.add(1)
+    for low in range(1, 11):
+        window = set(range(low, low + 5))
+        if len(window & spots) == 4 and window & hole_spots:
+            return True
+    return False
+
+
+def _label(combo) -> str:
+    a, b = sorted((str(c) for c in combo), key=lambda c: RANK_ORDER.index(c[0]), reverse=True)
+    return a[0] + b[0] + ("" if a[0] == b[0] else "s" if a[1] == b[1] else "o")
+
+
+def river_makeup(range_text: str, board, dead=()) -> dict:
+    """Sort every combo of a range by what it holds on the river (board = all five cards).
+
+    very strong      two pair or better made with the player's own cards
+    top pair         a pair with the highest board card, or a pocket pair above the board
+    weaker pair      any other pair made with the player's own cards
+    missed draw      no pair, and on the turn it had four cards to a flush or a straight
+    other no pair    no pair and no draw on the turn
+    """
+    cards = to_cards(board)
+    if len(cards) != 5:
+        raise ValueError("river_makeup needs all five board cards.")
+    combos = live_combos(range_text, cards + to_cards(dead))
+    if not combos:
+        raise ValueError("No hands in that range are possible with the visible cards.")
+    board_ranks = [str(c)[0] for c in cards]
+    top = max(board_ranks, key=RANK_ORDER.index)
+    groups = {"very_strong": [], "top_pair": [], "weaker_pair": [], "missed_draw": [], "other_no_pair": []}
+    for combo in combos:
+        hole = [str(c)[0] for c in combo]
+        pocket = hole[0] == hole[1]
+        if _is_very_strong(combo, cards):
+            kind = "very_strong"
+        elif top in hole or (pocket and RANK_ORDER.index(hole[0]) > RANK_ORDER.index(top)):
+            kind = "top_pair"
+        elif pocket or any(r in board_ranks for r in hole):
+            kind = "weaker_pair"
+        elif _had_draw(combo, cards[:4]):
+            kind = "missed_draw"
+        else:
+            kind = "other_no_pair"
+        groups[kind].append(_label(combo))
+    result = {"range": range_text, "combos": len(combos)}
+    for kind, labels in groups.items():
+        result[f"{kind}_combos"] = len(labels)
+        result[f"{kind}_hands"] = sorted(set(labels), key=labels.index)[:12]
+    return result
