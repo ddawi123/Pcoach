@@ -104,6 +104,20 @@ class ToolBox:
     def calls_for(self, street):
         return [c for c in self.calls if c["context"] == street]
 
+    def villain_preflop_action(self, player):
+        """'open', 'call' or '3bet': what this opponent's last voluntary preflop action was, from the hand itself."""
+        preflop = (self.hand.get("streets") or [{}])[0].get("actions") or []
+        raises = 0
+        last = None
+        for a in preflop:
+            if a.get("action") in ("bet", "raise"):
+                raises += 1
+                if a.get("player") == player:
+                    last = "open" if raises == 1 else "3bet"
+            elif a.get("action") == "call" and a.get("player") == player:
+                last = "call"
+        return last
+
     def registered(self, player, street):
         return self.ranges.get((player, street))
 
@@ -111,6 +125,14 @@ class ToolBox:
         for earlier in reversed(STREETS[:STREETS.index(street)]):
             if (player, earlier) in self.ranges:
                 return self.ranges[(player, earlier)]["range"]
+        if street == "preflop" and not self.hand.get("reads"):
+            # Experiment 3 revision: a preflop range must stay inside the chart range for what the opponent did.
+            # (Skipped when the player gave a read, because a read may justify a wider range.)
+            actual = self.villain_preflop_action(player)
+            try:
+                return chart.villain_start_range(self.positions[player], actual)["range"] if actual else None
+            except ValueError:
+                return None
         return None
 
     def hero_in_position(self, street) -> bool:
@@ -175,7 +197,14 @@ class ToolBox:
                 return chart.preflop_chart(self.hero, self.positions["hero"], situation)
             if player not in self.positions:
                 raise ValueError(f"Unknown player '{player}'.")
-            return chart.villain_start_range(self.positions[player], situation)
+            # Experiment 3 revision: code knows what this opponent did preflop, so it picks the chart.
+            # (A real run gave two cold-callers the much wider OPEN ranges because the model asked for "open".)
+            actual = self.villain_preflop_action(player)
+            result = chart.villain_start_range(self.positions[player], actual or situation)
+            if actual and actual != situation:
+                result["note"] = (f"{player} did '{actual}' preflop, so the '{actual}' chart range was used "
+                                  f"instead of '{situation}'.")
+            return result
         if name == "range_read":
             player, street = a.get("player"), a.get("street")
             if player not in self.positions or player == "hero":
@@ -287,10 +316,14 @@ RANGES
     same line from a preflop caller who took the lead is more often a made hand protecting itself or a
     draw. Position matters too: a player who checks back in position gave up a free chance to bet.
   * A read the player gave about this opponent shifts these shares.
+  * Not every missed draw bluffs. Most players give up with part of them. Baseline: a balanced
+    bettor's bluff share equals the equity hero needs (the pot_odds result), so keep the bluff share
+    near that number and choose the most natural bluffs (the missed draws with the least showdown
+    value). Go clearly above it only when the player gave a read that this opponent bluffs a lot, and
+    go below it when the read says the opponent is tight or passive.
   Pick the MOST LIKELY range for this exact line as the main range. If the line could reasonably mean
   something else, give that as the alternative read. If you judge there are no bluffs, pass bluffs ""
-  and give the reason in "no_bluffs_reason". For reference, a balanced bettor's bluff share equals the
-  equity hero needs (the pot_odds result). In the explanation, tell the story of the bettor's line in
+  and give the reason in "no_bluffs_reason". In the explanation, tell the story of the bettor's line in
   plain words a recreational player can follow, then give the numbers.
 - If the opponent's line is ambiguous (for example bet, then check, then a big bet), also give ONE
   alternative read (for example a trap) and say which read your verdict depends on.

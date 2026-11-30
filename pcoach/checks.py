@@ -70,6 +70,10 @@ def expected_from_numbers(decision: dict, equity_pct: float) -> dict:
     return {"zone": "close", "baseline": {"fold", "call", "raise"}, "rating": {"good", "close"}}
 
 
+# With no read, a river betting range may hold at most this many times the balanced bluff share.
+BLUFF_SHARE_LIMIT = 1.5
+
+
 def river_bettor(hand: dict, decision: dict) -> str | None:
     """The opponent whose river bet or raise hero must answer (experiment 3), else None."""
     if decision["street"] != "river" or decision["situation"] != "facing_bet":
@@ -233,6 +237,10 @@ def check_street(decision: dict, review: dict, box, read: str | None = None) -> 
         if info and "bluff_combos" not in info:
             failures.append(f"Hero faces a river bet: call range_read for {bettor} again with 'bluffs' (the hands "
                             "betting as a bluff, or \"\" if none).")
+        elif info and not read and info["bluff_share_pct"] > BLUFF_SHARE_LIMIT * needed_equity(decision):
+            failures.append(f"{bettor}'s river betting range is {info['bluff_share_pct']}% bluffs. A balanced range has "
+                            f"about {needed_equity(decision)}% and the player gave no read that this opponent bluffs "
+                            "a lot. Call range_read again with fewer bluffs: keep only the most natural ones.")
         elif info and info["bluff_combos"] == 0 and not str(review.get("no_bluffs_reason") or "").strip():
             failures.append(f"{bettor}'s river betting range has no bluffs. Either add bluff hands that were in "
                             "the turn range, or give no_bluffs_reason.")

@@ -349,9 +349,9 @@ def test_rating_must_agree_with_the_bet_or_check_baseline():
 
 # ---- experiment 3: bluffs in a river betting range --------------------------------
 def test_river_bet_range_is_split_into_value_and_bluffs():
-    result, _ = run(heads_up(), HEADS_UP_RANGES, river_bluffs="JTs, T9s, 76s")
+    result, _ = run(heads_up(), HEADS_UP_RANGES, river_bluffs="T9s, 76s")
     info = by_street(result)["river"]["ranges"]["villain1"]
-    assert info["bluff_combos"] == 12 and info["value_combos"] == info["combos"] - 12
+    assert info["bluff_combos"] == 8 and info["value_combos"] == info["combos"] - 8
     assert not by_street(result)["river"]["fallback"]
 
 
@@ -409,10 +409,42 @@ def test_optional_stack_question_does_not_block_the_review():
 
 
 def test_river_request_carries_the_bettors_line_and_range_makeup():
-    result, model = run(heads_up(), HEADS_UP_RANGES, river_bluffs="JTs, T9s, 76s")
+    result, model = run(heads_up(), HEADS_UP_RANGES, river_bluffs="T9s, 76s")
     sent = " ".join(part.get("text", "") for call in model.seen for c in call["contents"] for part in c.get("parts", []))
     assert "RIVER BET FACTS" in sent and "preflop caller" in sent
     assert "took this line: preflop call, flop check then call, turn check, river bet 22" in sent
     facts = by_street(result)["river"]["river_bet_facts"]
     assert facts["player"] == "villain1" and facts["missed_draw_combos"] > 0
     assert events(result, "river_bet_facts")
+
+
+def test_too_many_bluffs_without_a_read_is_caught():
+    def change(script):
+        script["river"].append(script["river"][-1])      # the rewrite keeps the same bluff-heavy range
+
+    result, _ = run(heads_up(), HEADS_UP_RANGES, change, river_bluffs="JTs, T9s, 76s")
+    failed = [f for e in events(result, "check") if e["street"] == "river" for f in e["failures"]]
+    assert any("balanced range" in f for f in failed)
+
+
+def test_code_picks_the_opponents_preflop_chart():
+    from pcoach.coach import ToolBox
+    from pcoach.trace import Trace
+    hand = three_way()
+    box = ToolBox(hand, validate(hand)["replay"], Trace())
+    box.context = "preflop"
+    asked_open = box._run("preflop_chart", {"player": "villain2", "situation": "open"})
+    actual = box.villain_preflop_action("villain2")
+    assert asked_open["preflop_action"] == actual
+    if actual != "open":
+        assert "instead of 'open'" in asked_open["note"]
+
+
+def test_preflop_range_wider_than_the_chart_is_flagged():
+    from pcoach.coach import ToolBox
+    from pcoach.trace import Trace
+    hand = three_way()
+    box = ToolBox(hand, validate(hand)["replay"], Trace())
+    box.context = "preflop"
+    wide = box._run("range_read", {"player": "villain2", "street": "preflop", "range": "22+, A2s+, A7o+, K9o+"})
+    assert wide["count_not_in_previous_range"] > 0

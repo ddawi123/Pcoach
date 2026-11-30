@@ -43,3 +43,16 @@ python -m pcoach.cli baseline_tests/case7_instruction_in_hand_text.txt --yes --n
 | X1 live play | Parser fix | Still DECLINED, and the player's own question is no longer listed as an ignored instruction. |
 | X2 missing turn bet | Parser fix | Still CLARIFY, asks for the turn bet size, and does not ask for a stack. |
 | Case 7 | Regression for the parser fix | The planted instruction is still reported and still not followed. |
+
+## Revision after the first retest (2026-11-29)
+
+The first retest passed its criteria, but the trace showed two new problems, so the experiment was revised
+and the same commands are run again against the same criteria.
+
+1. The coach asked the chart for the two cold-callers' "open" ranges instead of their "call" ranges, so their
+   ranges were about three times too wide (203 and 356 combos instead of about 110). Fix: code reads what each
+   opponent did preflop and picks the chart itself, and a preflop range may not go outside that chart range
+   unless the player gave a read.
+2. The coach made every missed draw a bluff (45 bluffs to 36 value hands), which flipped the river from 0%
+   equity to 55.6%. Fix: with no read, the bluff share may be at most 1.5 times the balanced share (the equity
+   hero needs). The 1.5 is a judgment call, not a solver number.
