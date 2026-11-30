@@ -37,7 +37,10 @@ TOOL_DECLARATIONS = [
      "parameters": {"type": "OBJECT", "properties": {
          "player": PLAYER_PARAM, "street": STREET_PARAM,
          "range": {"type": "STRING", "description": "Range in standard notation, e.g. 'QQ+, AKs, T9s, 76s, AQo'."},
-         "alternative": {"type": "BOOLEAN"}},
+         "alternative": {"type": "BOOLEAN"},
+         "bluffs": {"type": "STRING", "description": "Only when this opponent bet or raised on the river and "
+                    "hero must respond: the part of the range that is betting as a bluff, in range notation. "
+                    "Use an empty string if you judge there are none."}},
          "required": ["player", "street", "range"]}},
     {"name": "pot_odds",
      "description": "Equity hero needs to call. pot = the pot BEFORE the bet hero is facing; bet = what hero must call.",
@@ -182,8 +185,16 @@ class ToolBox:
             fixed = self.overrides.get((player, street))
             if fixed and not a.get("alternative"):
                 range_text, note = fixed, "The player set this range by hand. It replaces your proposal."
-            result = tools.range_read(self.hero, self.boards[street], range_text,
-                                      self.previous_range(player, street))
+            bluffs = a.get("bluffs")
+            try:
+                result = tools.range_read(self.hero, self.boards[street], range_text,
+                                          self.previous_range(player, street), bluffs)
+            except ValueError:
+                if not (fixed and bluffs):
+                    raise
+                # The player fixed the range by hand, so the model's bluff list may not fit it.
+                result = tools.range_read(self.hero, self.boards[street], range_text,
+                                          self.previous_range(player, street))
             result.update({"player": player, "street": street})
             if note:
                 result["note"] = note
@@ -256,6 +267,12 @@ RANGES
 - Use standard range notation: "QQ+, TT, AKs, AQo, T9s, 76s". Suited "s", offsuit "o".
 - An opponent's range may only NARROW from street to street. Never add a hand that was not in their
   previous street's range. Think about which hands take this exact action, value hands and bluffs.
+- RIVER BET SPLIT. When hero faces a bet or raise on the river, call range_read for the bettor with
+  "bluffs": the hands in that range that are betting as a bluff. A river betting range is rarely all
+  value. Start from the bettor's turn range: hands that missed (no pair, busted draws) are the bluff
+  candidates, and medium hands that would rather check and show down usually do not bet. If you judge
+  there are no bluffs, pass bluffs "" and give the reason in "no_bluffs_reason". For reference, a
+  balanced bettor's bluff share equals the equity hero needs (the pot_odds result).
 - If the opponent's line is ambiguous (for example bet, then check, then a big bet), also give ONE
   alternative read (for example a trap) and say which read your verdict depends on.
 
@@ -304,7 +321,8 @@ When you have the tool results you need, reply with ONLY this JSON (no other tex
   "exploit_note": "null when the player gave no read. When there is a read: one or two sentences, required.",
   "leak_tag": null,
   "nut_advantage": null,
-  "recommendation": null
+  "recommendation": null,
+  "no_bluffs_reason": null
 }}
 "nut_advantage" and "recommendation" are used only for BET OR CHECK decisions; "recommendation" is then
 {{"frequency_estimate": "...", "size": 4, "size_reason": "one sentence"}}.
@@ -335,6 +353,8 @@ def street_request(decision: dict, read: str | None = None) -> str:
     if d["situation"] == "facing_bet":
         facts.append(f"Hero faced a bet: {d['to_call']:g} to call. Pot before that bet: {d['pot_before_bet']:g}. "
                      f"Pot including the bet: {d['pot_now']:g}.")
+        if d["street"] == "river":
+            facts.append("This is a river bet: give the bettor's range with its bluffs (RIVER BET SPLIT).")
     elif d["situation"] == "betting":
         facts.append(f"Nobody had bet. Pot before hero's bet: {d['pot_now']:g}.")
     else:
@@ -513,7 +533,9 @@ def review_hand(hand: dict, replay: dict, model, trace, memory_context: str = ""
                            and c["args"].get("player") == "hero" and "error" not in c["result"]), None)
         chart_action = chart_call["result"]["chart_action"] if chart_call and checks.preflop_situation(decision) else None
         review["chart_action"] = chart_action
-        code_tag = checks.expected_leak_tag(decision, review.get("hero_action_rating"), chart_action)
+        code_tag = checks.expected_leak_tag(decision, review.get("hero_action_rating"), chart_action,
+                                            ranges=review["ranges"], baseline=review.get("baseline_action"),
+                                            hero_raised_preflop=box.preflop_raiser == "hero")
         model_tag = review.get("leak_tag") or None
         if code_tag != "":
             if code_tag != model_tag:

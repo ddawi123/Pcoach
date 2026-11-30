@@ -19,6 +19,7 @@ LEAK_TAGS = {
     "tight_preflop": "Folds hands preflop that the chart plays",
     "passive_preflop": "Calls preflop where the chart raises",
     "missed_value_bet": "Checks or bets too small with a hand that beats most of the opponent's range",
+    "missed_cbet": "Checks as the preflop raiser where a continuation bet is the better play",
     "bet_too_big_for_value": "Bets so big for value that only better hands call",
     "bluffs_wrong_spot": "Bluffs into a range that rarely folds",
 }

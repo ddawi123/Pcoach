@@ -32,11 +32,15 @@ def print_review(result: dict):
             line = f"  {player} range: {info['range']} ({info['combos']} combos"
             if "beat_hero" in info:
                 line += f"; {info['beat_hero']} beat you, {info['lose_to_hero']} lose, {info['tie']} tie"
+            if "bluff_combos" in info:
+                line += f"; betting range: {info['value_combos']} value, {info['bluff_combos']} bluffs"
             print(line + ")")
         numbers = {k: v for k, v in (s.get("numbers") or {}).items() if v is not None}
         if numbers:
             print("  numbers:", numbers)
         print("  " + str(s.get("explanation")))
+        if s.get("no_bluffs_reason"):
+            print("  why no bluffs:", s["no_bluffs_reason"])
         if s.get("alternative_read"):
             print("  other read:", s["alternative_read"])
         reco = s.get("recommendation")

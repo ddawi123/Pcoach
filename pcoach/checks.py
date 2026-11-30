@@ -70,10 +70,29 @@ def expected_from_numbers(decision: dict, equity_pct: float) -> dict:
     return {"zone": "close", "baseline": {"fold", "call", "raise"}, "rating": {"good", "close"}}
 
 
-def expected_leak_tag(decision: dict, rating: str, chart_action: str | None) -> str | None:
+def river_bettor(hand: dict, decision: dict) -> str | None:
+    """The opponent whose river bet or raise hero must answer (experiment 3), else None."""
+    if decision["street"] != "river" or decision["situation"] != "facing_bet":
+        return None
+    actions = next((s.get("actions") or [] for s in hand.get("streets", []) if s.get("name") == "river"), [])
+    bets = [a["player"] for a in actions if a.get("action") in ("bet", "raise") and a.get("player") != "hero"]
+    return bets[-1] if bets and bets[-1] in decision["opponents_in"] else None
+
+
+def expected_leak_tag(decision: dict, rating: str, chart_action: str | None, ranges: dict | None = None,
+                      baseline: str | None = None, hero_raised_preflop: bool = False) -> str | None:
     """Leak tags that code can decide on its own. Returns '' when the model's tag should be kept."""
     if rating != "mistake":
         return None
+    if bet_or_check(decision) and baseline in ("bet", "check") and baseline != decision["action"]:
+        # Since experiment 3: the label follows the counted range, not the model's wording.
+        infos = [i for i in (ranges or {}).values() if i and "beat_hero" in i]
+        if not infos:
+            return ""
+        ahead = sum(i["lose_to_hero"] for i in infos) > sum(i["beat_hero"] for i in infos)
+        if decision["action"] == "check":        # baseline was bet
+            return "missed_value_bet" if ahead else ("missed_cbet" if hero_raised_preflop else None)
+        return None if ahead else "bluffs_wrong_spot"   # hero bet, baseline was check
     hero, street = decision["action"], decision["street"]
     if chart_action:
         if chart_action == "fold":
@@ -207,6 +226,17 @@ def check_street(decision: dict, review: dict, box, read: str | None = None) -> 
             if not str(reco.get("size_reason") or "").strip():
                 failures.append("recommendation.size_reason is required when the baseline is bet.")
 
+    # ---- experiment 3: a river bet must come with a value / bluff split ----
+    bettor = river_bettor(box.hand, decision)
+    if bettor and (bettor, street) not in box.overrides:
+        info = box.registered(bettor, street)
+        if info and "bluff_combos" not in info:
+            failures.append(f"Hero faces a river bet: call range_read for {bettor} again with 'bluffs' (the hands "
+                            "betting as a bluff, or \"\" if none).")
+        elif info and info["bluff_combos"] == 0 and not str(review.get("no_bluffs_reason") or "").strip():
+            failures.append(f"{bettor}'s river betting range has no bluffs. Either add bluff hands that were in "
+                            "the turn range, or give no_bluffs_reason.")
+
     # ---- 2. ranges only narrow ------------------------------------------
     for player in decision["opponents_in"]:
         info = box.registered(player, street)
@@ -218,7 +248,8 @@ def check_street(decision: dict, review: dict, box, read: str | None = None) -> 
     # ---- 3. number check -------------------------------------------------
     alt = review.get("alternative_read") or {}
     # recommendation.frequency_estimate is left out on purpose: it is shown to the player as an estimate.
-    texts = [review.get("explanation"), review.get("exploit_note"), alt.get("why"), reco.get("size_reason")]
+    texts = [review.get("explanation"), review.get("exploit_note"), alt.get("why"), reco.get("size_reason"),
+             review.get("no_bluffs_reason")]
     failures += number_check(texts, box.allowed_percentages())
 
     # ---- 4. verdict follows from the numbers -----------------------------

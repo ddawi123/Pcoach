@@ -9,9 +9,9 @@ from fake_llm import ScriptedLLM, calls, says, tool_results
 from hands import HEADS_UP_RANGES, THREE_WAY_RANGES, flatten, heads_up, honest_script, three_way
 
 
-def run(hand, ranges, change=None, memory=None, **kwargs):
+def run(hand, ranges, change=None, memory=None, river_bluffs="", **kwargs):
     replay = validate(hand)["replay"]
-    script = honest_script(replay, ranges)
+    script = honest_script(replay, ranges, river_bluffs=river_bluffs)
     if change:
         change(script)
     model = ScriptedLLM(flatten(script))
@@ -172,7 +172,8 @@ def test_equity_tool_down_gives_unknown_not_a_guess(monkeypatch):
             return says({"street": "river", "baseline_action": "unknown", "hero_action_rating": "unknown",
                          "numbers": {"needed_equity_pct": need, "equity_pct": None, "mdf_pct": None},
                          "explanation": f"You needed {need}% equity, but equity could not be computed "
-                                        "because the calculator is unavailable.", "leak_tag": None})
+                                        "because the calculator is unavailable.", "leak_tag": None,
+                         "no_bluffs_reason": "This player only bets the river with a made hand."})
         script["river"][-1] = honest_unknown
 
     result, _ = run(heads_up(), HEADS_UP_RANGES, change)
@@ -344,3 +345,64 @@ def test_rating_must_agree_with_the_bet_or_check_baseline():
     first = [e for e in events(result, "check") if e["street"] == "turn"][0]
     assert any("must be 'close' or 'mistake'" in f for f in first["failures"])
     assert any("recommendation.size" in f for f in first["failures"])
+
+
+# ---- experiment 3: bluffs in a river betting range --------------------------------
+def test_river_bet_range_is_split_into_value_and_bluffs():
+    result, _ = run(heads_up(), HEADS_UP_RANGES, river_bluffs="JTs, T9s, 76s")
+    info = by_street(result)["river"]["ranges"]["villain1"]
+    assert info["bluff_combos"] == 12 and info["value_combos"] == info["combos"] - 12
+    assert not by_street(result)["river"]["fallback"]
+
+
+def test_river_bet_range_without_a_bluff_split_is_caught():
+    def change(script):
+        first = script["river"][0]
+        pairs = [(c["name"], {k: v for k, v in c["args"].items() if k != "bluffs"}) for c in first["calls"]]
+        script["river"][0] = calls(*pairs)
+        script["river"].append(script["river"][-1])      # the rewrite still has no split
+
+    result, _ = run(heads_up(), HEADS_UP_RANGES, change)
+    failed = [f for e in events(result, "check") if e["street"] == "river" for f in e["failures"]]
+    assert any("bluffs" in f for f in failed)
+
+
+def test_zero_bluffs_needs_a_reason():
+    def change(script):
+        answer = script["river"][-1]
+
+        def no_reason(contents):
+            review = json.loads(answer(contents)["text"])
+            review.pop("no_bluffs_reason")
+            return says(review)
+        script["river"][-1] = no_reason
+        script["river"].append(answer)                    # the rewrite gives the reason
+
+    result, _ = run(heads_up(), HEADS_UP_RANGES, change)
+    river = by_street(result)["river"]
+    failed = [f for e in events(result, "check") if e["street"] == "river" for f in e["failures"]]
+    assert any("no_bluffs_reason" in f for f in failed)
+    assert river["no_bluffs_reason"] and not river["fallback"]
+
+
+def test_leak_label_follows_the_counted_range():
+    from pcoach.checks import expected_leak_tag
+    bet = {"street": "turn", "situation": "betting", "action": "bet"}
+    check = {"street": "flop", "situation": "checking", "action": "check"}
+    behind = {"villain1": {"beat_hero": 60, "lose_to_hero": 20}}
+    ahead = {"villain1": {"beat_hero": 20, "lose_to_hero": 60}}
+    # hero bet where the baseline was check: never "missed value bet"
+    assert expected_leak_tag(bet, "mistake", None, behind, "check") == "bluffs_wrong_spot"
+    assert expected_leak_tag(bet, "mistake", None, ahead, "check") is None
+    # hero checked where the baseline was bet
+    assert expected_leak_tag(check, "mistake", None, ahead, "bet") == "missed_value_bet"
+    assert expected_leak_tag(check, "mistake", None, behind, "bet", hero_raised_preflop=True) == "missed_cbet"
+    assert expected_leak_tag(check, "mistake", None, behind, "bet") is None
+
+
+def test_optional_stack_question_does_not_block_the_review():
+    hand = heads_up()
+    hand["missing"] = ["What was villain1's stack?"]
+    result = pipeline.read_hand("some text", ScriptedLLM([says(hand)]))
+    assert result["status"] == "ready" and result["replay"]
+    assert [e for e in result["trace"].events if e["type"] == "optional_questions_dropped"]

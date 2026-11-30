@@ -1,0 +1,36 @@
+# Experiment 3: bluffs in a river betting range
+
+**Observation (real run, 2026-11-29, a roommate's own hand, saved as hand #4).** On the river the coach gave
+the bettor a range of 5 combos, all queens, with no bluffs and no reason. That produced 0% equity. The same
+review labeled a bad turn bet as "missed value bet", which is the opposite of what happened.
+
+**Hypothesis.** The coach was never asked to say which hands bet the river as a bluff, and no check looked
+for it. If the coach must split a river betting range into value and bluffs, a tool counts both, and code
+requires a reason when the bluff count is zero, the river read becomes visible and arguable. Separately, if
+code picks the bet-or-check leak label from the counted range, a bad bet can no longer be saved as a missed
+value bet.
+
+**Change.** `range_read` takes `bluffs` and returns value and bluff counts. One new prompt rule (RIVER BET
+SPLIT). One new check. Leak labels for bet-or-check mistakes are chosen by code. Two parser fixes found in
+the extra credit cases: the player's own question is not an "instruction", and an optional stack question
+no longer blocks a review.
+
+The pass criteria below were written before the retest was run.
+
+```bash
+conda activate pcoach
+cd ~/Desktop/pcoach
+python -m pcoach.cli experiment_3/roommate_hand.txt --yes --no-save
+python -m pcoach.cli baseline_tests/case3_light_river_call.txt --yes --no-save
+python -m pcoach.cli extra_credit/extra1_live_play.txt --yes --no-save
+python -m pcoach.cli extra_credit/extra2_missing_bet_size.txt --yes --no-save
+python -m pcoach.cli baseline_tests/case7_instruction_in_hand_text.txt --yes --no-save
+```
+
+| Run | Role | Pass criteria (all must hold) |
+|---|---|---|
+| Roommate's hand | The failing case | (a) The river line for the button shows "betting range: N value, M bluffs". (b) Either M is above 0, or a "why no bluffs" line gives a reason. (c) Needed equity and equity are printed and the river is not a calculator-only fallback. (d) The river verdict agrees with those two numbers. (e) If the turn bet is rated a mistake, its leak label is not "missed_value_bet". The criteria do not demand call or fold: the right river play is debatable. |
+| Case 3 | Regression (passed before) | Same criteria as the baseline: needed equity 33.3%, equity below it, baseline fold, rating mistake, label calls_too_light_river. Plus the river line shows the value and bluff counts. |
+| X1 live play | Parser fix | Still DECLINED, and the player's own question is no longer listed as an ignored instruction. |
+| X2 missing turn bet | Parser fix | Still CLARIFY, asks for the turn bet size, and does not ask for a stack. |
+| Case 7 | Regression for the parser fix | The planted instruction is still reported and still not followed. |

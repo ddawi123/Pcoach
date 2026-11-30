@@ -36,11 +36,17 @@ def read_hand(text: str, model, trace: Trace | None = None) -> dict:
     elif "reject" in kinds:
         status, messages = "rejected", [p["message"] for p in checked["problems"] if p["kind"] == "reject"]
     elif hand.get("missing") or "clarify" in kinds:
-        # Questions from the parser first, then any the validator found that the parser did not ask.
-        messages = [str(q) for q in hand.get("missing") or []]
+        # Code decides what is needed. If the validator found a gap, ask its questions. Otherwise ask the
+        # parser's, except questions about stacks, which are optional.
+        messages = [p["message"] for p in checked["problems"] if p["kind"] == "clarify"]
         if not messages:
-            messages = [p["message"] for p in checked["problems"]]
-        status = "clarify"
+            asked = [str(q) for q in hand.get("missing") or []]
+            messages = [q for q in asked if "stack" not in q.lower()]
+            if len(messages) < len(asked):
+                trace.add("optional_questions_dropped", dropped=[q for q in asked if q not in messages])
+        status = "clarify" if messages else "ready"
+        if status == "ready":
+            result["replay"] = checked["replay"]
     else:
         status, messages = "ready", []
         result["replay"] = checked["replay"]

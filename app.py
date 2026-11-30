@@ -204,10 +204,14 @@ if result:
             for player, info in (s.get("ranges") or {}).items():
                 counts = (f" · {info['beat_hero']} combos beat you, {info['lose_to_hero']} lose to you, "
                           f"{info['tie']} tie" if "beat_hero" in info else "")
+                if "bluff_combos" in info:
+                    counts += f" · betting range: {info['value_combos']} value, {info['bluff_combos']} bluffs"
                 st.markdown(f"**{player}'s range** ({info['combos']} combos{counts})")
                 new_ranges[(player, s["street"])] = st.text_input(
                     f"{player} range on the {s['street']}", value=info["range"], key=f"range-{player}-{s['street']}",
                     label_visibility="collapsed")
+            if s.get("no_bluffs_reason"):
+                st.markdown(f"**Why no bluffs:** {s['no_bluffs_reason']}")
             alt = s.get("alternative_read")
             if alt:
                 st.markdown(f"**Another way to read it:** {alt.get('range', '')}  \n{alt.get('why', '')}")

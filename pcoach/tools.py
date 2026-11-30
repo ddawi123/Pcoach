@@ -118,7 +118,8 @@ def equity(hero, board, villain_ranges) -> dict:
             "combos": [len(c) for c in combo_lists], "method": method, "ranges": villain_ranges}
 
 
-def range_read(hero, board, villain_range: str, previous_range: str | None = None) -> dict:
+def range_read(hero, board, villain_range: str, previous_range: str | None = None,
+               bluffs: str | None = None) -> dict:
     """Count the range: how many combos beat hero right now, lose, or tie.
 
     Also checks the range against the previous street's range. A hand that was
@@ -145,6 +146,17 @@ def range_read(hero, board, villain_range: str, previous_range: str | None = Non
         n = len(combos)
         result.update({"beat_hero": beats, "lose_to_hero": loses, "tie": ties,
                        "beat_hero_pct": pct(beats / n), "lose_to_hero_pct": pct(loses / n)})
+    if bluffs is not None:
+        # Experiment 3: split a betting range into value hands and bluffs. Bluffs must be part of the range.
+        in_range = {combo_key(c) for c in combos}
+        bluff_combos = live_combos(bluffs, known) if bluffs.strip() else []
+        outside = sorted({"".join(sorted(combo_key(c))) for c in bluff_combos if combo_key(c) not in in_range})
+        if outside:
+            raise ValueError(f"These bluff hands are not in the range you gave: {outside[:8]}. "
+                             "Bluffs must be a part of the range.")
+        result.update({"bluffs": bluffs, "bluff_combos": len(bluff_combos),
+                       "value_combos": len(combos) - len(bluff_combos),
+                       "bluff_share_pct": pct(len(bluff_combos) / len(combos))})
     if previous_range:
         allowed = {combo_key(c) for c in parse_range(previous_range)}
         added = sorted({"".join(sorted(combo_key(c))) for c in combos if combo_key(c) not in allowed})

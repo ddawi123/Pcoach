@@ -71,3 +71,17 @@ def test_board_texture_low_board_gives_the_caller_the_strongest_hands():
     big_blind = chart.villain_start_range("BB", "call")["range"]
     facts = tools.board_texture(["7c", "5d", "2h"], chart.OPEN["BTN"], {"villain1": big_blind})
     assert facts["high_cards"] == 0 and facts["nut_advantage"] == "opponent"
+
+
+def test_range_read_splits_a_betting_range_into_value_and_bluffs():
+    r = tools.range_read(["Ah", "Qd"], ["Qs", "8c", "3h", "5d", "Kc"], "88, 33, KQs, JTs, 76s", bluffs="JTs, 76s")
+    assert r["bluff_combos"] == 8 and r["value_combos"] == r["combos"] - 8
+    assert r["bluff_share_pct"] == round(100 * 8 / r["combos"], 1)
+    none = tools.range_read(["Ah", "Qd"], ["Qs", "8c", "3h", "5d", "Kc"], "88, 33", bluffs="")
+    assert none["bluff_combos"] == 0
+
+
+def test_bluffs_must_be_part_of_the_range():
+    import pytest
+    with pytest.raises(ValueError):
+        tools.range_read(["Ah", "Qd"], ["Qs", "8c", "3h", "5d", "Kc"], "88, 33", bluffs="JTs")

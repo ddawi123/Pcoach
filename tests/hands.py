@@ -89,7 +89,7 @@ THREE_WAY_RANGES = {
 }
 
 
-def honest_script(replay, ranges, summary=None):
+def honest_script(replay, ranges, summary=None, hand=None, river_bluffs=""):
     """Replies of a model that behaves correctly: calls the right tools and copies their numbers.
 
     Returns {street: [steps]} plus 'summary', so a test can swap one step for a faulty one.
@@ -100,8 +100,12 @@ def honest_script(replay, ranges, summary=None):
         first = []
         if checks.preflop_situation(d):
             first.append(("preflop_chart", {"player": "hero", "situation": checks.preflop_situation(d)}))
+        bettor = _river_bettor(d)
         for player in d["opponents_in"]:
-            first.append(("range_read", {"player": player, "street": street, "range": ranges[(player, street)]}))
+            args = {"player": player, "street": street, "range": ranges[(player, street)]}
+            if player == bettor:
+                args["bluffs"] = river_bluffs
+            first.append(("range_read", args))
         if checks.uses_price(d):
             first.append(("pot_odds", {"pot": d["pot_before_bet"], "bet": d["to_call"]}))
         if checks.bet_or_check(d):
@@ -114,14 +118,21 @@ def honest_script(replay, ranges, summary=None):
             for n, player in enumerate(d["opponents_in"], start=1):
                 args[f"villain{n}_range"] = ranges[(player, street)]
             steps.append(calls(("equity", args)))
-        steps.append(_answer(d))
+        steps.append(_answer(d, no_bluffs=bool(bettor) and not river_bluffs))
         script[street] = steps
     script["summary"] = [says(summary or {"headline": "A reasonable hand.", "biggest_mistake_street": None,
                                           "pattern_note": None})]
     return script
 
 
-def _answer(d):
+def _river_bettor(d):
+    """In the test hands the river bettor is villain1 whenever hero faces a river bet."""
+    if d["street"] == "river" and d["situation"] == "facing_bet":
+        return "villain1" if "villain1" in d["opponents_in"] else d["opponents_in"][0]
+    return None
+
+
+def _answer(d, no_bluffs=False):
     def step(contents):
         results = tool_results(contents)
         review = {"street": d["street"], "baseline_action": d["action"], "hero_action_rating": "good",
@@ -146,6 +157,8 @@ def _answer(d):
             review["recommendation"] = {"frequency_estimate": "mostly this action, roughly 70 to 80% of the time",
                                         "size": d["amount"] or None,
                                         "size_reason": "A small bet fits this board." if d["amount"] else None}
+        if no_bluffs:
+            review["no_bluffs_reason"] = "This player only bets the river with a made hand."
         return says(review)
     return step
 
